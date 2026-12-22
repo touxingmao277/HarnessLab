@@ -1,0 +1,15 @@
+*
+!backend
+!backend/**
+!sdk
+!sdk/**
+!runner
+!runner/**
+!templates
+!templates/**
+!frontend
+!frontend/**
+!requirements*.txt
+frontend/dist
+frontend/node_modules
+**/__pycache__

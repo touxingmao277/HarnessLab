@@ -1,0 +1,144 @@
+.new {
+  height: 41px;
+  justify-content: center;
+  font-size: 14px;
+  margin: 0 1px 8px;
+}
+aside select {
+  background: transparent;
+  border: 0;
+  font-weight: 600;
+  padding: 4px;
+}
+aside .row {
+  gap: 2px;
+  padding: 0 4px;
+}
+aside .row button {
+  padding: 6px;
+}
+.history .line {
+  border-radius: 8px;
+  margin-bottom: 3px;
+}
+.inputarea,
+.thread {
+  width: min(800px, 94%);
+  margin-inline: auto;
+  padding: 14px;
+  flex: none;
+}
+.composer {
+  border: 1px solid #d3dfe2;
+  border-radius: 18px;
+  box-shadow:
+    0 4px 20px #1935370a,
+    0 2px 4px #132c3606;
+  padding: 12px 14px;
+  text-align: left;
+  background: white;
+}
+.composer:focus-within {
+  border-color: #91c5bd;
+  box-shadow: 0 3px 24px #087d7110;
+}
+.composer textarea,
+.composer textarea:focus {
+  min-height: 48px;
+  border: 0;
+  box-shadow: none;
+  resize: none;
+  font-size: 15px;
+  padding: 6px;
+}
+.composer .row {
+  gap: 5px;
+}
+.composer select {
+  border-color: transparent;
+  background: #f3f6f7;
+  font-size: 12px;
+  max-width: 185px;
+  border-radius: 7px;
+  padding: 6px 5px;
+}
+.attach svg.lucide,
+.send svg.lucide {
+  width: 19px;
+  height: 19px;
+}
+.suggestions button {
+  font-size: 13px;
+  padding: 8px 14px;
+  border-radius: 11px;
+  gap: 9px;
+}
+.feed {
+  scrollbar-gutter: stable;
+}
+.user > button {
+  display: block;
+  margin-left: auto;
+  padding: 3px;
+  color: var(--tw-color-muted);
+  font-size: 11px;
+  opacity: 0.3;
+}
+.user:hover > button {
+  opacity: 1;
+}
+.answer b {
+  line-height: 28px;
+}
+@media (max-width: 700px) {
+  .new {
+    margin: 0;
+  }
+  .page > aside h5 {
+    display: none;
+  }
+  .inputarea,
+  .thread {
+    width: 100%;
+  }
+  .composer select {
+    max-width: 110px;
+  }
+  .composer {
+    padding: 9px;
+  }
+}
+.composer select.modelPicker {
+  max-width: min(224px, 48vw);
+  padding-inline: 9px 10px;
+  gap: 10px;
+}
+.composer select::picker-icon {
+  flex-shrink: 0;
+}
+.lookupBar button:focus-visible {
+  outline: 2px solid var(--tw-color-accent);
+  outline-offset: -2px;
+}
+.lookupBar button,
+.lookupBar select {
+  font-size: 12px;
+  padding: 4px 8px;
+  border-radius: 16px;
+}
+.lookupBar button.selected {
+  border: 1px solid #98d4c8;
+}
+
+.welcome {
+  margin-block: auto;
+  padding-bottom: 9vh;
+}
+@media (max-width: 700px) {
+  .welcome {
+    padding-bottom: 12px;
+  }
+}
+.thread {
+  padding-top: 30px;
+}

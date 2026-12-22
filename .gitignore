@@ -1,0 +1,46 @@
+# Publish only the root README. Keep design and internal reports local.
+*.md
+*.mdx
+!/README.md
+/docs/
+*.docx
+*.pptx
+*.pdf
+
+# Local data and secrets
+/data/
+.test*/
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.pfx
+*.db
+*.db-wal
+*.db-shm
+*.tar
+
+# Development and test output
+node_modules/
+dist/
+__pycache__/
+*.py[cod]
+.venv/
+*.log
+.cache/
+.ruff_cache/
+.pytest_cache/
+*.tsbuildinfo
+.DS_Store
+Thumbs.db
+
+# Local editors and archives
+.idea/
+.vscode/
+.codex/
+.agents/
+*.zip
+*.bak
+*.tmp
+*.swp

@@ -1,0 +1,11 @@
+{
+  "name": "harnesslab-tests",
+  "private": true,
+  "scripts": {
+    "test": "pwsh -NoProfile -File ./accept.ps1 -Dependencies"
+  },
+  "devDependencies": {
+    "playwright": "1.56.1",
+    "prettier": "3.6.2"
+  }
+}

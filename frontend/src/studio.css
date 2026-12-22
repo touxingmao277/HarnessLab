@@ -1,0 +1,63 @@
+.studioSide {
+  gap: 5px;
+  width: 228px;
+}
+.studioSide .line button {
+  font:
+    13px/1.5 Consolas,
+    monospace;
+}
+.studioSide .line > button:last-child {
+  padding: 4px;
+}
+.editor header,
+.testing header {
+  padding: 8px;
+  gap: 4px;
+}
+.tabs button {
+  padding: 7px;
+}
+.tabs .selected {
+  background: white;
+  border-top: 2px solid var(--tw-color-accent);
+}
+.testing .composer {
+  padding: 7px;
+}
+.testing .composer select {
+  max-width: 110px;
+}
+.testing .thread,
+.testing .inputarea {
+  padding: 8px;
+  width: 100%;
+}
+.testing .actions {
+  gap: 0;
+}
+@media (max-width: 1050px) {
+  .studioSide {
+    width: 185px;
+  }
+  .editor header {
+    flex-wrap: wrap;
+  }
+  .editor header button {
+    font-size: 12px;
+    padding: 5px;
+  }
+}
+@media (max-width: 700px) {
+  .page:has(.editor) {
+    overflow: auto;
+    display: block;
+  }
+  .editor {
+    height: 62vh;
+  }
+  .testing {
+    width: 100%;
+    height: 60vh;
+  }
+}

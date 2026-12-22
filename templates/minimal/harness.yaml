@@ -1,0 +1,5 @@
+name: Minimal
+sdk: "1"
+entry: main:run
+dependencies: requirements.txt
+state_schema: minimal-v1

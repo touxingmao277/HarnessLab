@@ -1,0 +1,5 @@
+name: Default
+sdk: "1"
+entry: main:run
+dependencies: requirements.txt
+state_schema: default-v1

@@ -282,7 +282,10 @@ label = "harnesslab.installation=" + cfg["installation"]
 
 
 def owned():
-    return client.containers.list(all=True, filters={"label": label})
+    # The idle reaper can remove a listed container before Docker inspects it.
+    return client.containers.list(
+        all=True, filters={"label": label}, ignore_removed=True
+    )
 
 
 def until(f, timeout=20):

@@ -28,7 +28,158 @@ import {
   ArrowRight,
   Activity,
   RefreshCw,
+  X,
 } from "lucide-react";
+
+const kinds = {
+  tool: "工具调用",
+  session: "会话记忆",
+  project: "项目记忆",
+  state: "运行状态",
+  equals: "回答完全匹配",
+};
+
+function parseRule(r) {
+  const turn = r.turn ? { turn: Number(r.turn) } : {};
+  if (r.kind === "equals") return { ...turn, equals: r.value ?? "" };
+  if (r.kind === "tool") {
+    if (!r.tool?.trim()) throw Error("请填写工具名，检查所有工具时填 *");
+    if (r.count === "") throw Error("请填写调用次数，禁止调用时填 0");
+    const count = Number(r.count ?? 1);
+    return {
+      ...turn,
+      tool: r.tool?.trim(),
+      count,
+      ...(count && r.args?.trim() ? { args: JSON.parse(r.args) } : {}),
+      ...(count && r.action ? { action: r.action } : {}),
+      ...(count && r.status ? { status: r.status } : {}),
+    };
+  }
+  if (!r.key?.trim() || !r.value?.trim()) throw Error("请填写键名和期望值");
+  let value = r.value;
+  try {
+    value = JSON.parse(value);
+  } catch {
+    if (/^[\[{"']/.test(value.trim())) throw Error("请检查期望值的 JSON 格式");
+  }
+  return { ...turn, scope: r.kind, key: r.key, value };
+}
+
+function CaseChecks({ rules, change }) {
+  return (
+    <>
+      <div className="row">
+        <b>逐轮断言</b>
+        <i />
+        {button(
+          "添加断言",
+          () => change([...rules, { kind: "tool" }]),
+          <Plus />,
+          "outline",
+        )}
+      </div>
+      <small>轮次从 1 开始，留空检查最后一轮。检查历史轮次请使用 Rerun。</small>
+      {rules.map((r, i) => {
+        function bind(key, fallback = "") {
+          return {
+            value: r[key] ?? fallback,
+            onChange: (event) => {
+              const value = typeof event === "string" ? event : event.target.value;
+              change(rules.map((x, j) => (j === i ? { ...r, [key]: value } : x)));
+            },
+          };
+        }
+        return (
+          <div key={i} className="panel">
+            <div className="row">
+              <Select aria-label="断言类型" items={kinds} {...bind("kind")} />
+              <input
+                aria-label="检查轮次"
+                placeholder="最后一轮"
+                type="number"
+                min="1"
+                style={{ width: 120 }}
+                {...bind("turn")}
+              />
+              <i />
+              {iconButton("移除断言", <X />, () =>
+                change(rules.filter((_, j) => i !== j)),
+              )}
+            </div>
+            {r.kind === "tool" ? (
+              <>
+                <div className="grid">
+                  <label>
+                    工具名
+                    <input placeholder="如 write，* 表示全部工具" {...bind("tool")} />
+                  </label>
+                  <label>
+                    调用次数
+                    <input type="number" min="0" {...bind("count", "1")} />
+                  </label>
+                </div>
+                {Number(r.count ?? 1) > 0 && (
+                  <>
+                    <label>
+                      完整参数（可选）
+                      <input
+                        placeholder='{"name":"note.txt","content":"你好"}'
+                        {...bind("args")}
+                      />
+                    </label>
+                    <div className="grid">
+                      <label>
+                        调用来源
+                        <Select
+                          hint="不限"
+                          items={{
+                            recorded: "录制回放",
+                            allow: "实际执行",
+                            reused: "结果复用",
+                          }}
+                          {...bind("action")}
+                        />
+                      </label>
+                      <label>
+                        调用状态
+                        <Select
+                          items={{ completed: "成功", failed: "失败", denied: "拒绝" }}
+                          {...bind("status", "completed")}
+                        />
+                      </label>
+                    </div>
+                  </>
+                )}
+              </>
+            ) : r.kind === "equals" ? (
+              <label>
+                期望回答（忽略回答首尾空白）
+                <input {...bind("value")} />
+              </label>
+            ) : (
+              <>
+                <div className="grid">
+                  <label>
+                    键名
+                    <input placeholder="如 seats" {...bind("key")} />
+                  </label>
+                  <label>
+                    期望值
+                    <input placeholder="如 50 或 青松" {...bind("value")} />
+                  </label>
+                </div>
+                <small>
+                  检查该轮结束时写入的值。数字 50 与字符串 "50"
+                  分开比较。仅在对话中提到的信息请用回答断言。
+                </small>
+              </>
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
 
 function Detail({ item, evaluators, refresh, close }: any) {
   const { trace, debug } = useUI();
@@ -49,10 +200,29 @@ function Detail({ item, evaluators, refresh, close }: any) {
         {item.usage?.estimated ? "输入字符估算" : "输入 Token"}
       </p>
       {item.error && <pre>{item.error}</pre>}
+      {item.review && <b>人工复核 · {item.passed ? "通过" : "未通过"}</b>}
+      {item.scores?.map(({ value, id }) => (
+        <div key={id}>
+          {value.evaluation_error ? (
+            <em>{value.evaluation_error}</em>
+          ) : (
+            <b>{value.reason}</b>
+          )}
+          {Array.isArray(value.checks) &&
+            value.checks.map((c, i) => (
+              <div key={i} className="row">
+                {c.passed ? <span className="chip">通过</span> : <em>未通过</em>}
+                <small>
+                  第 {c.turn} 轮 · {c.label} · {c.reason}
+                </small>
+              </div>
+            ))}
+        </div>
+      ))}
       {d?.runs.map((r, i) => (
         <div key={r.id}>
           <div className="row">
-            <small>第 {i + 1} 轮</small>
+            <small>第 {i + d.first_turn} 轮</small>
             {button(
               "Trace",
               () => {
@@ -336,6 +506,7 @@ export default function Lab() {
   const [cases, refresh] = useResource("datasets/" + ds + "/cases", []);
   const [raw, edit] = useState(""),
     [preview, view] = useState<any>();
+  const [fileName, setFileName] = useState("");
   const editor = useFields({ id: "contains", name: "" });
   const { id: evalId, name } = editor.data;
   const code = editor.data.code ?? byId(lab?.evaluators ?? [], evalId)?.code ?? "";
@@ -365,11 +536,25 @@ export default function Lab() {
   });
   const { sending: starting, submit: start } = useSubmission();
   const [difference, setDifference] = useState("");
+  function editCase(x, compare = false) {
+    const { contains, checks = [], ...expected } = x.expected || {};
+    create({
+      raw: pretty({ ...x, expected }),
+      compare,
+      expected: contains || "",
+      rules: checks.map((c) => ({
+        ...c,
+        kind: c.tool ? "tool" : c.scope || "equals",
+        args: JSON.stringify(c.args),
+        value: c.equals ?? JSON.stringify(c.value),
+      })),
+    });
+  }
   useEffect(() => {
     if (example)
       Promise.all([api("runs/" + example.id + "/case"), api("runs/" + example.id)]).then(
         ([x, r]) => {
-          create({ raw: pretty(x), compare: example.compare, expected: "" });
+          editCase(x, example.compare);
           update(
             "model",
             r.primary_model ||
@@ -400,16 +585,27 @@ export default function Lab() {
   }
   async function submit() {
     const x = JSON.parse(entry.raw);
-    if (entry.expected) x.expected = { contains: entry.expected };
+    x.expected ??= {};
+    if (entry.expected) x.expected.contains = entry.expected;
+    if (entry.rules.length) {
+      x.expected.checks = [...(x.expected.checks || []), ...entry.rules.map(parseRule)];
+    }
     const result = await ingest(true, JSON.stringify([x]));
     if (result.errors.length) throw Error(pretty(result.errors));
     create(null);
     update("cases", [result.valid[0].id]);
+    if (x.expected.checks?.length) {
+      if (!opts.evaluators.includes("contains"))
+        update("evaluators", [...opts.evaluators, "contains"]);
+      if (x.expected.checks.some((c) => c.turn && c.turn <= (x.history?.length ?? 0) / 2))
+        update("mode", "rerun");
+    }
     go(entry.compare ? "create" : "cases");
     notify("已冻结案例，可用于对比");
   }
-  function updateImport(text: string) {
+  function updateImport(text: string, name = "") {
     edit(text);
+    setFileName(name);
     view(null);
   }
   async function ingest(confirm, text?: string) {
@@ -482,66 +678,86 @@ export default function Lab() {
         {page === "cases" && (
           <>
             <h2>测试集</h2>
-            {chooser}
-            {button(
-              "手动添加",
-              () =>
-                create({
-                  raw: pretty({ input: "你好", history: [], metadata: { tags: [] } }),
-                  expected: "",
-                }),
-              undefined,
-              "outline",
-            )}
-            {button("用于实验", () => go("create"))}
-            {promptButton("重命名", "重命名", async (name) => {
-              await api("records/dataset/" + ds, { name }, "PATCH");
-              await load();
-            })}
-            {ds !== "inbox" &&
-              removeButton(
-                "删除数据集",
-                "dataset/" + ds,
-                "删除数据集及其案例？已冻结实验保留。",
-                () => {
-                  selectDS("inbox");
-                  load();
-                },
-              )}
-            <div className="panel">
-              <b>批量导入</b>
-              <label>
-                JSON 数组或 JSONL
+            <div className="row datasetBar">
+              {chooser}
+              {promptButton("重命名", "重命名", async (name) => {
+                await api("records/dataset/" + ds, { name }, "PATCH");
+                await load();
+              })}
+              {ds !== "inbox" &&
+                removeButton(
+                  "删除数据集",
+                  "dataset/" + ds,
+                  "删除数据集及其案例？已冻结实验保留。",
+                  () => {
+                    selectDS("inbox");
+                    load();
+                  },
+                )}
+              <i />
+              <div className="row">
+                {button(
+                  "手动添加",
+                  () => editCase({ input: "你好", history: [], metadata: { tags: [] } }),
+                  <Plus />,
+                  "outline",
+                )}
+                {button("用于实验", () => go("create"), <Play />, "primary")}
+              </div>
+            </div>
+            <div className="panel caseImport">
+              <div className="row">
+                <b>批量导入</b>
+                <small>JSON 数组或 JSONL</small>
+                <i />
                 <FileInput
+                  caption="选择文件"
                   accept=".json,.jsonl"
-                  onFiles={async ([file]) => updateImport(await file.text())}
+                  onFiles={async ([file]) => updateImport(await file.text(), file.name)}
                 />
-              </label>
+              </div>
+              {fileName && <small role="status">已读取 {fileName}</small>}
               <textarea
                 className="code"
-                placeholder='{"input":"你好"}'
+                aria-label="批量导入内容"
+                placeholder={'也可以在这里粘贴案例，例如\n{"input":"你好"}'}
                 value={raw}
                 onChange={(e) => updateImport(e.target.value)}
               />
-              {button("校验预览", () => ingest(false), undefined, "outline")}
+              <div className="row">
+                {button(
+                  "校验预览",
+                  () => ingest(false),
+                  undefined,
+                  "outline",
+                  !raw.trim(),
+                )}
+                {raw && button("清空", () => updateImport(""))}
+                {preview && (
+                  <>
+                    <small>
+                      有效 {preview.valid.length} · 错误 {preview.errors.length}
+                    </small>
+                    <i />
+                    {!preview.confirm &&
+                      button("确认导入有效项", () => ingest(true), undefined, "primary")}
+                  </>
+                )}
+              </div>
               {preview && (
-                <>
-                  <span>
-                    有效 {preview.valid.length} · 错误 {preview.errors.length}
-                  </span>
-                  {!preview.confirm &&
-                    button("确认导入有效项", () => ingest(true), undefined, "primary")}
-                  <pre>
-                    {pretty([
-                      ...preview.errors,
-                      ...preview.valid.map((x) => ({
-                        line: x.line,
-                        input: x.input,
-                        id: x.external,
-                      })),
-                    ])}
-                  </pre>
-                </>
+                <div className="importPreview">
+                  {preview.errors.map((e) => (
+                    <em key={e.line}>
+                      第 {e.line} 行 · {e.error}
+                    </em>
+                  ))}
+                  {preview.valid.map((x) => (
+                    <div key={x.line}>
+                      {preview.confirm ? "已导入" : "第 " + x.line + " 行"} ·{" "}
+                      {x.input || x.external}
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
             {cases.map((x) => (
@@ -550,6 +766,11 @@ export default function Lab() {
                   {x.external} · {x.input} {x.metadata?.partial ? " · 部分复现" : ""}
                 </summary>
                 <pre>{pretty(x)}</pre>
+                {button("复制并修改断言", () => {
+                  const { id, owner, ref, external, source, updated, created, ...data } =
+                    x;
+                  editCase(data);
+                })}
                 {removeButton(
                   "删除副本",
                   "case/" + x.id,
@@ -694,19 +915,23 @@ export default function Lab() {
       {entry && (
         <Modal wide title="保存测试案例" close={() => create(null)}>
           {chooser}
-          <p>
-            以下内容来自执行前快照。可编辑历史、附件、记忆、工具录制和标签，移除敏感内容后会标记部分复现。
-          </p>
-          <textarea
-            className="code"
-            style={{ height: "42vh" }}
-            value={entry.raw}
-            onChange={(e) => create({ ...entry, raw: e.target.value })}
-          />
+          <label>
+            输入与执行前快照 · 保存前检查历史、附件、记忆与工具录制，移除敏感内容。
+            <textarea
+              className="code"
+              style={{ height: "23vh" }}
+              value={entry.raw}
+              onChange={(e) => create({ ...entry, raw: e.target.value })}
+            />
+          </label>
           {entryForm.field("expected", "期望包含的事实")}
-          <button className="primary" onClick={submit}>
-            {entry.compare ? "保存并配置实验" : "保存案例"}
-          </button>
+          <CaseChecks rules={entry.rules} change={(v) => entryForm.update("rules", v)} />
+          <div className="row">
+            <i />
+            <button className="primary" onClick={submit}>
+              {entry.compare ? "保存并配置实验" : "保存案例"}
+            </button>
+          </div>
         </Modal>
       )}
     </>

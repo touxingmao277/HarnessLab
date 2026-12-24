@@ -104,9 +104,9 @@ function Project({ p, close }: any) {
       {json("memory", "项目记忆")}
       {json("skills", "启用的技能说明（字符串数组）")}
       {json("rules", "工具规则")}
-      <label>
-        项目文件
+      <div className="row">
         <FileInput
+          caption="添加项目文件"
           multiple
           onFiles={async (files) => {
             const added = await upload(d.id, files, true);
@@ -114,7 +114,7 @@ function Project({ p, close }: any) {
             refresh();
           }}
         />
-      </label>
+      </div>
       <Assets
         files={d.assets}
         remove={async (f) => {

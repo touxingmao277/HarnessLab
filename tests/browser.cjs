@@ -105,11 +105,27 @@ async function chat({ page, btn: button, shot, errors: logs }) {
   await page.locator(".trace header button").last().click();
   await button("加入测试集").click();
   await page.getByLabel("期望包含的事实").fill("测试回复");
+  const dialog = page.getByRole("dialog");
+  const raw = dialog.locator("textarea.code");
+  const snapshot = JSON.parse(await raw.inputValue());
+  snapshot.memory = { seats: 50 };
+  await raw.fill(JSON.stringify(snapshot));
+  await button("添加断言", dialog).click();
+  await dialog.getByLabel("调用来源").selectOption("recorded");
+  await dialog.getByLabel("调用状态").selectOption("failed");
+  assert.equal(await dialog.getByLabel("调用来源").inputValue(), "recorded");
+  assert.equal(await dialog.getByLabel("调用状态").inputValue(), "failed");
+  await dialog.getByLabel("断言类型").selectOption("session");
+  await dialog.getByLabel("键名").fill("seats");
+  await dialog.getByLabel("期望值").fill("50");
   await button("保存案例").click();
   await button("用于实验").click();
   await button("启动实验").click();
   await page.locator("td").getByText("通过", { exact: true }).first().waitFor();
   await shot("lab");
+  await page.locator("td").getByText("通过", { exact: true }).first().click();
+  await dialog.getByText(/会话记忆 · seats · 符合预期/).waitFor();
+  await button("关闭", dialog).click();
   await button("Studio", page.locator("nav")).click();
   await page.locator(".editor .monaco-editor").first().waitFor();
   await page.getByRole("button", { name: "harness.yaml", exact: true }).first().click();
@@ -242,6 +258,72 @@ async function archived({ page: p, api, shot }) {
   await picker.selectOption({ label: "Default" });
 }
 
+async function preferences({ page, api, btn, state, shot }) {
+  const ui = page.locator(".page:visible");
+  async function save(name) {
+    const response = page.waitForResponse(
+      (r) => r.url().endsWith("/settings") && r.request().method() === "PATCH",
+    );
+    await btn(name).click();
+    const result = await response;
+    assert(result.ok(), await result.text());
+    return result.json();
+  }
+  try {
+    await page.goto(url);
+    await btn("设置").click();
+    await btn("填入本机 Ollama 示例").click();
+    assert.equal(
+      await ui.getByLabel("模型 ID", { exact: true }).inputValue(),
+      "qwen2.5:1.5b",
+    );
+    await btn("运行环境").click();
+    const timeout = state.settings.timeout === 96 ? 95 : 96;
+    await ui.getByLabel("运行超时（秒）").fill(String(timeout));
+    await btn("存储与备份").click();
+    await ui.locator(".storageStats").waitFor();
+    await ui.getByLabel("缓存上限（MiB）").fill("91");
+    const saved = await save("保存存储设置");
+    assert.equal(saved.cache_mb, 91);
+    assert.equal(saved.timeout, state.settings.timeout);
+    await btn("运行环境").click();
+    assert.equal((await save("保存运行设置")).timeout, timeout);
+    await btn("通用").click();
+    await ui.getByLabel("默认展开开发者指标").click();
+    assert.equal((await save("保存设置")).developer, !state.settings.developer);
+    await btn("工具与 MCP").click();
+    await ui.getByLabel("默认权限").selectOption("manual");
+    assert.equal((await save("保存工具权限")).policy, "manual");
+    await btn("查询有效策略").click();
+    await ui.locator(".policyRows").waitFor();
+    await page.locator("nav button[title=Lab]").click();
+    await btn("测试集").click();
+    const cases = ui.locator(".caseImport");
+    const file = page.waitForEvent("filechooser");
+    await btn("选择文件", cases).click();
+    const sample = "导入断言-" + Date.now();
+    const row = { input: sample, expected: { checks: [{ tool: "*", count: 0 }] } };
+    await (
+      await file
+    ).setFiles({
+      name: "assertions.jsonl",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(row) + "\ninvalid"),
+    });
+    await cases.getByText("已读取 assertions.jsonl").waitFor();
+    await btn("校验预览").click();
+    await cases.getByText(/第 2 行/).waitFor();
+    await shot("cases-preview");
+    await btn("确认导入有效项").click();
+    await ui.locator("summary").filter({ hasText: sample }).waitFor();
+    await btn("清空", cases).click();
+    assert.equal(await cases.locator("textarea").inputValue(), "");
+    console.log("Settings scope and Lab JSONL file picker PASS");
+  } finally {
+    await api("settings", state.settings, "PATCH");
+  }
+}
+
 async function menus({ page: p, api, btn, shot, state }) {
   let s = state;
   try {
@@ -367,20 +449,18 @@ async function mcp({ page, btn, api: get, state }) {
     await btn("工具与 MCP").click();
     const ui = page.locator(".page:visible");
     assert(!(await ui.innerText()).includes("Microsoft"));
-    await ui
-      .locator(".mcpImport input[type=file]")
-      .setInputFiles({
-        name: "tools.json",
-        mimeType: "application/json",
-        buffer: Buffer.from(
-          JSON.stringify({
-            mcpServers: {
-              invalid: { url: "https://example.invalid/mcp" },
-              demo: { command: "python", args: ["-u", "-c", script] },
-            },
-          }),
-        ),
-      });
+    await ui.locator(".mcpImport input[type=file]").setInputFiles({
+      name: "tools.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(
+        JSON.stringify({
+          mcpServers: {
+            invalid: { url: "https://example.invalid/mcp" },
+            demo: { command: "python", args: ["-u", "-c", script] },
+          },
+        }),
+      ),
+    });
     await ui.locator('[title="选择导入的服务"]').selectOption("demo");
     await btn("导入并发现工具").click();
     await ui.locator("summary").filter({ hasText: "example_lookup" }).waitFor();
@@ -459,7 +539,7 @@ async function journey({ page, shot: screenshot, api, state }) {
           "项目代号是青松。请只回复收到。",
           "1+1等于几？只回复数字。",
           "2+2等于几？只回复数字。",
-          "之前设定的项目代号是什么？仅输出代号，没有提供就只输出未知。",
+          "回顾对话，项目代号是什么？只输出代号。若此前只有数学题，只输出未知。",
         ]
       : ["项目代号是青松", "今天晴朗", "写一首短诗", "项目代号是什么？"]
     ).entries())
@@ -506,6 +586,9 @@ async function journey({ page, shot: screenshot, api, state }) {
     await tab("Chat");
     await btn("Lab").click();
     await page.getByLabel("期望包含的事实").fill("青松");
+    await btn("添加断言").click();
+    await page.getByLabel("工具名", { exact: true }).fill("*");
+    await page.getByLabel("调用次数", { exact: true }).fill("0");
     await btn("保存并配置实验").click();
     await ui.locator("label.check").filter({ hasText: name }).first().click();
     await ui.getByText(/计划 2 项/).waitFor();
@@ -534,6 +617,11 @@ async function journey({ page, shot: screenshot, api, state }) {
     }
     await screenshot("journey");
     await ui.locator("td em").filter({ hasText: "质量回退" }).click();
+    await ui
+      .locator("[role=dialog]")
+      .getByText(/工具 \* · 0 次/)
+      .first()
+      .waitFor();
     await ui.locator("[role=dialog]").getByText(missing, { exact: true }).waitFor();
     const failed = ui
       .locator("[role=dialog] .panel")
@@ -762,7 +850,7 @@ async function main() {
   try {
     const checks = real
       ? [journey, mcp]
-      : [chat, editor, journey, archived, menus, importFolder, layout];
+      : [chat, editor, journey, archived, menus, importFolder, preferences, layout];
     for (const check of checks) await scenario(browser, check);
   } finally {
     await browser.close();

@@ -2,6 +2,7 @@ import asyncio
 import json
 import math
 import time
+from pathlib import Path
 
 import gateway
 import jobs
@@ -34,24 +35,19 @@ from store import (
 router = APIRouter(prefix="/api")
 running = {}
 cancelled = set()
-RULE = """def evaluate(case, result):
-    expected = case.get("expected", {}).get("contains")
-    if not expected:
-        return {"passed": None, "reason": "未指定关键词"}
-    hit = expected in result["text"]
-    return {"passed": hit, "score": float(hit), "reason": "命中关键事实" if hit else "遗漏关键事实",
-            "metrics": {"fact_retained": int(hit)}}
-"""
+RULE = Path(__file__).with_name("assertions.py").read_text(encoding="utf-8")
 
 
 def seed():
     if not find("dataset", "inbox"):
         save("dataset", id="inbox", name="对话收藏", revision=0)
-    if not find("evaluator", "contains"):
+    builtin = find("evaluator", "contains")
+    if not builtin or builtin["code"] != RULE:
         save(
             "evaluator",
+            builtin,
             id="contains",
-            name="关键词命中",
+            name="内置断言 · 回答、工具与记忆",
             code=RULE,
             digest=digest(RULE),
         )
@@ -145,6 +141,67 @@ def valid_recording(value):
     return False
 
 
+def validate_checks(case, mode=None):
+    expected = case.get("expected", {})
+    checks = expected.get("checks", [])
+    require(
+        isinstance(checks, list) and len(checks) <= 100,
+        "expected.checks 应为最多 100 条断言的数组",
+    )
+    last = len(case["history"]) // 2 + 1
+    for index, rule in enumerate(checks, 1):
+        prefix = f"断言 {index}："
+        require(isinstance(rule, dict), prefix + "需要对象")
+        turn = rule.get("turn", last)
+        require(type(turn) is int and 1 <= turn <= last, prefix + f"轮次范围 1–{last}")
+        require(mode != "replay" or turn == last, prefix + "检查历史轮次需要 Rerun")
+        if "tool" in rule:
+            allowed = {"tool", "args", "count", "action", "status"}
+            name, count = rule["tool"], rule.get("count", 1)
+            require(isinstance(name, str) and name.strip(), prefix + "缺少工具名")
+            require(type(count) is int and count >= 0, prefix + "次数应为非负整数")
+            require(
+                count or not ({"args", "status", "action"} & rule.keys()),
+                prefix + "禁止调用时不能指定参数、状态或来源",
+            )
+            require(
+                isinstance(rule.get("args", {}), dict), prefix + "args 应为参数对象"
+            )
+            require(
+                rule.get("status", "completed") in ("completed", "failed", "denied"),
+                prefix + "无效状态",
+            )
+            require(
+                rule.get("action", "recorded") in ("recorded", "allow", "reused"),
+                prefix + "无效来源",
+            )
+        elif "equals" in rule:
+            allowed = {"equals"}
+            require(isinstance(rule["equals"], str), prefix + "equals 应为文本")
+        else:
+            allowed = {"scope", "key", "value"}
+            require(
+                rule.get("scope") in ("session", "project", "state"),
+                prefix + "请选择记忆或状态范围",
+            )
+            require(
+                isinstance(rule.get("key"), str)
+                and rule["key"].strip()
+                and "value" in rule,
+                prefix + "需要键和期望值",
+            )
+            require(
+                redact({rule["key"]: None})[rule["key"]] is None,
+                prefix + "不能比较敏感字段",
+            )
+        require(rule.keys() <= allowed | {"turn"}, prefix + "存在不支持的字段")
+        require(
+            redact(rule) == rule and "••••" not in dump(rule),
+            prefix + "请勿使用敏感值或脱敏占位符",
+        )
+    return checks
+
+
 def normalize(item):
     require(isinstance(item, dict), "每条必须为 JSON 对象")
     reserved = {"owner", "ref", "external", "source", "updated", "created"}
@@ -228,6 +285,7 @@ def normalize(item):
             item["metadata"]["partial"] = True
 
     item.setdefault("expected", {})
+    validate_checks(item)
     item.setdefault("files", [])
     item.setdefault("attachments", [])
     if "initial" in item:
@@ -319,8 +377,11 @@ def experiment(d: dict):
         not d.get("cases") or {x["id"] for x in selected} == set(d["cases"]),
         "所选案例不在当前数据集中",
     )
+    needs_checks = False
     for record in selected:
         case = snapshot(record, "ref")
+        if validate_checks(case, d.get("mode", "replay")):
+            needs_checks = True
         for part, key in attachments(case):
             for f in part[key]:
                 read(f["digest"])
@@ -352,7 +413,12 @@ def experiment(d: dict):
         if d.get("judge"):
             gateway.resolve(bundle, d["judge"])
         bundles[vid] = blob(bundle)
-    evaluators = [get("evaluator", k) for k in d.get("evaluators", [])]
+    ids = d.get("evaluators", ["contains"] if needs_checks else [])
+    require(
+        not needs_checks or "contains" in ids,
+        "所选案例配置了断言，请勾选内置断言评估器",
+    )
+    evaluators = [get("evaluator", k) for k in ids]
     frozen = dict(
         dataset=dataset,
         cases=selected,
@@ -438,7 +504,56 @@ def validate(v):
             "评分必须是有限数",
         )
     require(isinstance(v.get("reason", ""), str), "reason 应为字符串")
+    if "checks" in v:
+        require(
+            isinstance(v["checks"], list)
+            and all(
+                isinstance(c, dict)
+                and type(c.get("turn")) is int
+                and type(c.get("passed")) is bool
+                and isinstance(c.get("label"), str)
+                and isinstance(c.get("reason"), str)
+                for c in v["checks"]
+            ),
+            "逐项结果需要轮次、名称、布尔判定和说明",
+        )
     return v
+
+
+def observed_step(run, turn):
+    # Each terminal event includes the original arguments. Do not count requests twice
+    # or infer execution from the recordings that were available to the harness.
+    tools = []
+    for event in jobs.events_of(
+        run["id"], "tool.completed", "tool.failed", "tool.denied"
+    ):
+        data = jobs.payload(event)
+        require("args" in data and "name" in data, f"第 {turn} 轮工具记录不完整")
+        tools.append(
+            dict(
+                name=data["name"],
+                args=data["args"],
+                action=data.get("action"),
+                status=event["type"].split(".")[1],
+                seq=event["seq"],
+            )
+        )
+    require(
+        len(tools) == run["metrics"]["tool_requests"], f"第 {turn} 轮工具记录不完整"
+    )
+    state = redact(load(run["next_state"]))
+    return dict(
+        turn=turn,
+        text=run["text"],
+        tools=tools,
+        session=state["memory"],
+        project=state["project_memory"],
+        state=state["state"],
+    )
+
+
+def first_turn(item, case):
+    return len(case["history"]) // 2 + 1 if len(item["runs"]) == 1 else 1
 
 
 async def score(item, evaluator, frozen, case):
@@ -474,6 +589,9 @@ async def score(item, evaluator, frozen, case):
             },
             artifacts=[a for r in runs for a in r["artifacts"]],
         )
+        if evaluator["id"] != "contains" or case.get("expected", {}).get("checks"):
+            first = first_turn(item, case)
+            result["steps"] = [observed_step(r, i) for i, r in enumerate(runs, first)]
         payload = dict(
             entry="scorer:evaluate", case=case, result=result, evaluation=True
         )
@@ -487,7 +605,7 @@ async def score(item, evaluator, frozen, case):
             handler,
             30,
         )
-        value = validate(out)
+        value = validate(redact(out))
     except Exception as exc:
         value = dict(evaluation_error=redact(str(exc) or "评估器超时"))
     return save(
@@ -510,6 +628,7 @@ async def evaluate(item, frozen, case):
         status="succeeded",
         error="",
         scores=scores,
+        review=None,
         passed=all(values) if values and None not in values else None,
         evaluation_error=any("evaluation_error" in x["value"] for x in scores),
     )
@@ -715,6 +834,9 @@ async def retry(id: str):
 def inspect(id: str):
     x = get("item", id)
     return dict(
+        first_turn=first_turn(x, snapshot(x, "input_ref"))
+        if x["status"] == "succeeded"
+        else 1,
         runs=[get("run", k) for k in x["runs"]],
         scores=listing("evaluation", id),
         attempts=select_bodies(
@@ -733,6 +855,9 @@ async def rescore(id: str, d: dict):
         save("evaluation", owner=id, evaluator="manual", value=validate(d))
         return save("item", item, passed=d["passed"], review=d, evaluation_error=False)
     f = snapshot(get("experiment", item["owner"]), "ref")
+    case = snapshot(item, "input_ref")
     if d.get("evaluator"):
         f["evaluators"] = [get("evaluator", d["evaluator"])]
-    return await evaluate(item, f, snapshot(item, "input_ref"))
+        if case.get("expected", {}).get("checks") and d["evaluator"] != "contains":
+            f["evaluators"].insert(0, get("evaluator", "contains"))
+    return await evaluate(item, f, case)

@@ -10,6 +10,7 @@
 <p align="center">
   <a href="#快速启动">快速启动</a> ·
   <a href="#实测案例">实测案例</a> ·
+  <a href="#在-lab-检查工具与记忆">逐轮断言</a> ·
   <a href="#技术亮点">技术亮点</a> ·
   <a href="#配置模型与工具">模型与工具</a> ·
   <a href="#开发与测试">开发与测试</a>
@@ -52,7 +53,7 @@ docker compose up -d --build --wait
 1. 在同一会话依次发送「项目代号是青松」「一加一」「二加二」「项目代号是什么？」。打开开发者模式，点回答下的 **Trace** 查看实际模型输入。
 2. 将最后一轮加入测试集，期望包含「青松」。也可以在 Lab 导入 [示例用例](examples/memory.jsonl)。
 3. 从回答进入 Studio，选择「从原版复制」。在 `context_builder.py` 中把 `await ctx.history.get()` 改为 `await ctx.history.get(limit=4)`，保存并执行 Replay。观察最早的代号是否还在请求里。
-4. 在 Git 面板提交为候选。到 Lab 选择同一测试集、原版、候选和关键词评估器，启动实验。比较输入量和通过率，点开回退样本核对两边的消息。
+4. 在 Git 面板提交为候选。到 Lab 选择同一测试集、原版、候选和内置断言评估器，启动实验。比较输入量和通过率，点开回退样本核对两边的消息。
 5. 恢复完整历史后重新提交并复测。确认结果后再发布。需要回退时重新发布旧版本，已有会话继续使用原版本。
 
 </details>
@@ -119,7 +120,65 @@ async def run(ctx):
 - 最近两轮用 `selected = history[-4:]`。
 - 首轮和最近三轮用 `selected = history[:2] + history[2:][-6:]`。先跳过首轮再取末尾六条，短会话也不会重复拼接。
 
-在 Lab 选择这三个提交，使用关键词评估器和 Replay 模式，每个样本运行一次。模型版本和前几轮的实际回答会影响结果。
+在 Lab 选择这三个提交，使用内置断言的关键词检查和 Replay 模式，每个样本运行一次。模型版本和前几轮的实际回答会影响结果。
+
+</details>
+
+## 在 Lab 检查工具与记忆
+
+从 Chat 将回答加入测试集，点 **添加断言**。已有案例可以展开后点 **复制并修改断言**。批量导入时，在「Lab → 测试集」点 **选择文件** 或直接粘贴 JSON 数组或 JSONL，校验预览后确认导入有效项。
+
+可以保留关键词检查，或按轮添加更精确的条件。所有条件都满足才算通过。点开实验结果中的样本，逐项查看出错轮次、期望和实际差异，再打开对应的 Trace 排查。
+
+| 想验证什么 | 怎么设置 |
+| --- | --- |
+| 只调用一次写文件工具，参数正确 | 工具名填 `write`，次数填 `1`，填写完整参数对象。回放时可指定来源为「录制回放」，避免误认为发生了真实写入。 |
+| 本轮禁止调用工具 | 工具名填 `*`，次数填 `0`。只禁止某个工具时填它的名称。 |
+| 第二轮把人数从 30 更新到 50 | 选择会话记忆，分别在第 1、2 轮检查同一键，期望值分别填 `30` 和 `50`。可另外检查项目记忆和运行状态。 |
+| 追问时严格只回答 50 | 选择回答完全匹配，期望填 `50`。仅忽略回答首尾空白，`150` 或含否定的句子会失败。 |
+
+轮次从 1 开始，留空检查最后一轮。**Replay** 检查目标轮，涉及前面轮次时选 **Rerun**。记忆断言读取该轮结束时的实际键值，需要 Harness 通过 `ctx.memory.write` 写入或预先配置。Default 不会自动把聊天内容写成键值，需要验证它能否从历史中找回事实时，请用回答断言。
+
+<details>
+<summary><strong>批量导入示例 · 逐轮断言</strong></summary>
+
+在 Blank 工作区将以下代码保存到 `main.py` 并提交。这里由 Python 解析明确的更新指令，模型依据本轮读取的记忆回答。
+
+```python
+async def run(ctx):
+    if ctx.input.startswith("人数="):
+        await ctx.memory.write("seats", int(ctx.input.split("=")[1]))
+    memory = await ctx.memory.search()
+    if "seats" not in memory:
+        return "未设置人数"
+    prompt = f"当前人数是{memory['seats']}。请只输出当前人数的数字。"
+    return await ctx.llm.chat([{"role": "user", "content": prompt}], temperature=0)
+```
+
+在 Lab 的测试集导入下方 JSON，选择刚才的提交、本地模型和 Rerun。可以把第二轮的期望改为 40 再试一次，详情中应提示该轮实际为 50。
+
+```json
+{
+  "history": [
+    {"role": "user", "content": "人数=30"},
+    {"role": "assistant", "content": "30"},
+    {"role": "user", "content": "人数=50"},
+    {"role": "assistant", "content": "50"}
+  ],
+  "input": "现在多少人？",
+  "expected": {
+    "checks": [
+      {"turn": 1, "scope": "session", "key": "seats", "value": 30},
+      {"turn": 2, "scope": "session", "key": "seats", "value": 50},
+      {"scope": "session", "key": "seats", "value": 50},
+      {"tool": "*", "count": 0},
+      {"equals": "50"}
+    ]
+  }
+}
+```
+
+工具检查示例为 `{"tool":"write","count":1,"args":{"name":"x.txt","content":"hello"},"action":"recorded"}`。默认要求一次成功调用。指定参数时逐次完整比较，忽略 JSON 对象键顺序。实验依然遵守工具策略，录制不匹配会中止执行。需要自定义评分时，Python 评估器可从 `result["steps"]` 读取各轮工具与记忆。参见[内置评估代码](backend/assertions.py)。
 
 </details>
 
@@ -161,7 +220,7 @@ async def run(ctx):
 
 ### 模型连接
 
-在「设置 → 模型连接」填写连接名、模型 ID、Base URL 和所需密钥，按实际能力启用工具、图片和流式用量。保存并测试连接后，选择全局主模型并保存。测试真实连接会发送一次请求，连接失败不会切换到测试模型。
+在「设置 → 模型连接 → 连接管理」新建或选择连接，填写连接名、模型 ID、Base URL 和所需密钥，按实际能力启用工具、图片和流式用量。点「保存连接」后可测试请求。要将它设为默认，请在页面上方的「全局主模型」选中该连接，点「保存默认设置」。测试真实连接会发送一次请求，连接失败不会切换到测试模型。
 
 | 类型 | Base URL 示例 | 使用提示 |
 | --- | --- | --- |
@@ -216,6 +275,8 @@ MCP 与 Tavily 独立配置。进入「设置 → 工具与 MCP → 导入 MCP �
 </details>
 
 ## 运行维护
+
+设置按区域单独保存。容器资源和任务限制在「运行环境」调整，缓存上限及 Trace 保留天数在「存储与备份」调整。开发者指标开关在「通用」中。
 
 <details>
 <summary><strong>备份和恢复</strong></summary>

@@ -1,0 +1,172 @@
+.settingsNav {
+  gap: 4px;
+}
+.settingsNav > button {
+  padding: 10px 14px;
+  gap: 11px;
+  font-size: 14px;
+}
+.settingsNav .selected {
+  font-weight: 600;
+}
+.settingsNav h5 {
+  margin: 10px 14px;
+}
+.settingsPage {
+  background: #f9fbfc;
+}
+.preferences {
+  max-width: 800px;
+  margin: 0 auto;
+  padding: 14px 12px 44px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.preferences h2 {
+  margin: 0;
+  font-size: 23px;
+  color: var(--ink);
+}
+.preferences h3 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+.preferences p {
+  margin: 0;
+  color: #627581;
+}
+.preferences > p {
+  margin: 4px 0 22px;
+}
+.preferences .panel {
+  padding: 20px 24px;
+  display: grid;
+  gap: 14px;
+  margin: 0 0 16px;
+  border-color: #e0e7eb;
+  box-shadow: 0 2px 4px #153b4b03;
+}
+.preferences .grid {
+  gap: 14px 20px;
+}
+.preferences label {
+  margin: 0;
+  font-weight: 500;
+}
+.preferences .check {
+  gap: 7px;
+  cursor: pointer;
+  font-weight: 400;
+  margin-right: 10px;
+}
+.preferences .check input {
+  margin: 0;
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+.preferences .row {
+  gap: 10px;
+}
+.preferences :is(input:not([type="checkbox"]), select, button, .btn) {
+  min-height: 36px;
+}
+.preferences :is(input:not([type="checkbox"]), select, textarea) {
+  color: var(--ink);
+}
+.preferences .row > .grow {
+  flex: 1 1 235px;
+}
+.preferences select::picker-icon {
+  margin-left: auto;
+}
+.preferences .row a:not(.btn) {
+  color: var(--tw-color-accent);
+}
+.preferences .row > .danger {
+  color: #b83434;
+}
+.preferences :is(details, hr) {
+  margin: 0;
+  border: none;
+  border-top: 1px solid var(--tw-color-line);
+  padding: 12px 0 0;
+}
+.preferences hr {
+  padding: 0;
+}
+.preferences summary {
+  color: #465e70;
+  font-weight: 500;
+}
+.preferences details[open] > :not(summary),
+.policyRows details {
+  margin-top: 10px;
+}
+.preferences .ready {
+  background: var(--soft);
+  color: #006b60;
+  padding: 3px 9px;
+  border-radius: 20px;
+  font-weight: 500;
+}
+.preferences .toolOptions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.preferences .toolOptions .check {
+  color: var(--ink);
+}
+.preferences .serverName {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.preferences .storageStats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  background: var(--tw-color-panel);
+  padding: 14px 0;
+  border-radius: 8px;
+}
+.storageStats > div {
+  color: #607582;
+  padding: 0 16px;
+  font-size: 12px;
+}
+.storageStats > div + div {
+  border-left: 1px solid var(--tw-color-line);
+}
+.storageStats b {
+  display: block;
+  font-size: 18px;
+  color: var(--ink);
+  margin-top: 3px;
+}
+@media (max-width: 700px) {
+  .settingsNav h5 {
+    display: none;
+  }
+  .settingsNav > button {
+    padding: 7px 10px;
+    font-size: 13px;
+  }
+  .preferences {
+    padding: 6px 0 20px;
+  }
+  .preferences .panel {
+    padding: 16px;
+  }
+  .preferences .row > .grow {
+    flex-basis: 100%;
+  }
+  .storageStats > div {
+    padding: 0 8px;
+  }
+  .storageStats b {
+    font-size: 14px;
+  }
+}

@@ -523,9 +523,9 @@ export default function Studio() {
               </button>
             ))}
           </div>
-          <label>
-            导入本地 UTF-8 项目
+          <div className="row">
             <FileInput
+              caption="导入本地 UTF-8 项目"
               multiple
               webkitdirectory=""
               onFiles={async (entries) => {
@@ -538,7 +538,7 @@ export default function Studio() {
                 createProject({ files });
               }}
             />
-          </label>
+          </div>
           {button("复制工作树", () => createProject({ copy: h }))}
           {promptButton(
             "重命名",

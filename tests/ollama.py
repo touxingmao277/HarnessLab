@@ -183,6 +183,73 @@ if phase == "lab":
         ] == [first["text"]]
     print("A13-19 PASS")
 
+    # Both versions use the same model. The candidate silently drops the second write.
+    source = """async def run(ctx):
+    old = await ctx.memory.search()
+    ctx.session.state["turn"] = ctx.session.state.get("turn", 0) + 1
+    if ctx.input.startswith("人数="):
+        seats = int(ctx.input.split("=")[1])
+        await ctx.memory.write("seats", seats)
+        await ctx.memory.write("team", "青松", scope="project")
+    memory = await ctx.memory.search()
+    prompt = f"当前人数是{memory['seats']}。请只输出当前人数的数字。"
+    return await ctx.llm.chat([dict(role="user", content=prompt)], temperature=0)
+"""
+    good = commit(h, source)
+    stale = commit(
+        h,
+        source.replace(
+            "if ctx.input.startswith", "if not old and ctx.input.startswith"
+        ),
+    )
+    session = api(
+        "sessions",
+        {"version": good, "project": api("projects", {"name": "人数"})["id"]},
+    )
+    for prompt in ("人数=30", "人数=50", "现在多少人？"):
+        last = ok(send(session, prompt))
+    case = api("runs/" + last["id"] + "/case")
+    checks = [
+        dict(turn=1, scope="session", key="seats", value=30),
+        dict(turn=2, scope="session", key="seats", value=50),
+        dict(scope="session", key="seats", value=50),
+        dict(scope="project", key="team", value="青松"),
+        dict(scope="state", key="turn", value=3),
+        dict(equals="50"),
+    ]
+    ds = api("datasets", {"name": "记忆更新断言"})
+    case["expected"] = {"checks": checks}
+    imported = api(
+        "datasets/" + ds["id"] + "/import", {"text": json.dumps(case), "confirm": True}
+    )
+    assert not imported["errors"], imported
+    opts = dict(dataset=ds["id"], baseline=good, candidates=[stale], model=main)
+    try:
+        api("experiments", opts)
+        raise AssertionError("Replay silently skipped earlier checks")
+    except RuntimeError as exc:
+        assert "Rerun" in str(exc), exc
+    report = experiment(**opts, mode="rerun")
+    for item in report["items"]:
+        target = item["version"] == good
+        assert item["passed"] is target, item
+        assert len(item["runs"]) == 3
+        verdicts = item["scores"][0]["value"]["checks"]
+        assert [c["passed"] for c in verdicts] == [
+            True,
+            target,
+            target,
+            True,
+            True,
+            target,
+        ], verdicts
+        last = ok({"id": item["runs"][-1]})
+        assert ("50" if target else "30") in str(requests(last)[0])
+    assert len(report["summary"][1]["comparison"]["regressions"]) == 1
+    print(
+        "State assertions PASS 30 -> 50 vs stale 30, 3 turns, 2 versions, project/session/state, exact answer"
+    )
+
 
 if phase == "stream":
     s = api("sessions", {})
@@ -204,7 +271,7 @@ if phase == "stream":
     x = wait(r)
     assert x["status"] == "cancelled" and x["text"]
     with http.urlopen(base + path + "/events?after=" + str(e["seq"]), timeout=30) as f:
-        events = [json.loads(l[6:]) for l in f if l.startswith(b"data: ")]
+        events = [json.loads(line[6:]) for line in f if line.startswith(b"data: ")]
     time.sleep(1)
     assert [i["seq"] for i in events] == list(range(e["seq"] + 1, len(trace(r)) + 1))
     assert events[-1]["type"] == "run.cancelled"
@@ -227,6 +294,50 @@ if phase == "tool":
             http.urlopen(base + "assets/" + x["artifacts"][0]["id"]).read() == b"hello"
         )
         assert requests(x)[1][-1]["role"] == "tool"
+        case = api("runs/" + x["id"] + "/case")
+        ds = api("datasets", {"name": "真实工具断言"})
+        write_check = dict(
+            tool="write", args=event["request"]["args"], action="recorded"
+        )
+        ok_rules = [write_check, dict(tool="*", count=1), dict(tool="search", count=0)]
+        wrong = [
+            dict(tool="write", args={"name": "wrong.txt"}),
+            dict(tool="write", count=0),
+            dict(tool="write", action="allow"),
+            dict(tool="write", status="failed"),
+        ]
+        cases = [
+            dict(case, id=k, expected={"checks": checks})
+            for k, checks in (("valid", ok_rules), ("invalid", wrong))
+        ]
+        imported = api(
+            "datasets/" + ds["id"] + "/import",
+            {"text": json.dumps(cases), "confirm": True},
+        )
+        assert len(imported["valid"]) == 2, imported["errors"]
+        report = experiment(
+            dataset=ds["id"],
+            baseline=x["version"],
+            model=main,
+            params={"temperature": 0},
+        )
+        for item in report["items"]:
+            run = ok({"id": item["runs"][0]})
+            assert run["metrics"]["tool_requests"] == 1 and not run["artifacts"]
+            assert run["metrics"]["tool_executions"] == 0
+            assert any(
+                e["type"] == "tool.completed" and e["payload"]["action"] == "recorded"
+                for e in trace(run)
+            )
+            target = item["name"] == "valid"
+            assert item["passed"] is target, item
+            checks = item["scores"][0]["value"]["checks"]
+            assert all(c["passed"] is target for c in checks), checks
+            again = api("items/" + item["id"] + "/score", {})
+            assert again["passed"] is target and again["runs"] == item["runs"]
+        print(
+            "Trace assertions PASS native write, exact args, status, count, recorded vs live, rescore"
+        )
         print("Native tool PASS")
     finally:
         patch(tools=[])

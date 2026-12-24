@@ -59,9 +59,9 @@ def chat_stream():
     s = api("sessions", {})
     r = send(s, "你好")
     events = [
-        json.loads(l[6:])
-        for l in http.urlopen(base + "runs/" + r["id"] + "/events")
-        if l.startswith(b"data: ")
+        json.loads(line[6:])
+        for line in http.urlopen(base + "runs/" + r["id"] + "/events")
+        if line.startswith(b"data: ")
     ]
     events_trace = trace(r)
     x = wait(r)
@@ -407,6 +407,26 @@ def regression():
     assert not invalid["valid"] and [x["line"] for x in invalid["errors"]] == list(
         range(1, 7)
     ), invalid
+    malformed = [
+        {"tool": "read", "count": -1},
+        {"turn": 2, "equals": "x"},
+        {"scope": "session", "key": "seats"},
+        {"tool": "write", "args": []},
+        {"tool": "read", "count": 0, "status": "completed"},
+        {"scope": "project", "key": "x", "value": 1, "typo": True},
+    ]
+    invalid = api(
+        route,
+        {
+            "text": json.dumps(
+                [
+                    {"input": "test", "expected": {"checks": [rule]}}
+                    for rule in malformed
+                ]
+            )
+        },
+    )
+    assert len(invalid["errors"]) == len(malformed) and not invalid["valid"], invalid
     v = commit(
         h,
         """async def run(ctx):
@@ -475,7 +495,19 @@ def regression():
         "result": {"value": "recorded result"},
     }
     items = [
-        {"input": "ok", "recordings": [rec]},
+        {
+            "input": "ok",
+            "recordings": [rec],
+            "memory": {"n": 1},
+            "expected": {
+                "checks": [
+                    {"tool": "write", "args": rec["args"]},
+                    {"scope": "session", "key": "n", "value": True},
+                    {"scope": "session", "key": "missing", "value": None},
+                    {"tool": "read", "count": 0},
+                ]
+            },
+        },
         {"input": "unmatched", "recordings": [{**rec, "args": {"name": "different"}}]},
     ]
     batch = api(route, {"text": json.dumps(items), "confirm": True})
@@ -490,6 +522,21 @@ def regression():
             assert "未" in x["error"] or "没有匹配" in x["error"]
         else:
             assert "recorded result" in x["text"]
+            checks = i["scores"][0]["value"]["checks"]
+            assert [c["passed"] for c in checks] == [True, False, False, True], checks
+            assert i["passed"] is False and not i["evaluation_error"]
+            ev = api(
+                "evaluators",
+                {
+                    "name": "验证逐轮证据",
+                    "code": """def evaluate(case, result):
+    step = result["steps"][0]
+    return {"passed": step["session"]["n"] == 1 and step["tools"][0]["action"] == "recorded"}
+""",
+                },
+            )
+            res = api("items/" + i["id"] + "/score", {"evaluator": ev["id"]})
+            assert res["scores"][-1]["value"]["passed"] and res["passed"] is False
     print("Audit PASS matched recording and hard failure on mismatch, zero writes")
 
     # Prove integrity verification by temporarily changing only this QA upload.

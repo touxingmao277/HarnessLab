@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, useRef } from "react";
-import { X, FileText, Download, Activity } from "lucide-react";
+import { X, FileText, Download, Activity, Upload } from "lucide-react";
 import { askConfirm, askText } from "./actions";
 import { api, post, pretty, byId, modelName } from "./api";
 export const UI = createContext<any>({});
@@ -450,17 +450,32 @@ export function Trace({ id }: any) {
     </aside>
   );
 }
-export function FileInput({ onFiles, ...props }: any) {
+export function FileInput({ onFiles, caption, ...props }: any) {
+  const input = useRef<HTMLInputElement>(null);
   return (
-    <input
-      {...props}
-      type="file"
-      onChange={(e) => {
-        const files = Array.from(e.currentTarget.files);
-        e.currentTarget.value = "";
-        if (files.length) onFiles(files);
-      }}
-    />
+    <>
+      {caption && (
+        <button
+          type="button"
+          className="outline fileButton"
+          onClick={() => input.current?.click()}
+        >
+          <Upload />
+          {caption}
+        </button>
+      )}
+      <input
+        {...props}
+        ref={input}
+        hidden
+        type="file"
+        onChange={(e) => {
+          const files = Array.from(e.currentTarget.files);
+          e.currentTarget.value = "";
+          if (files.length) onFiles(files);
+        }}
+      />
+    </>
   );
 }
 

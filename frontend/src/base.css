@@ -306,6 +306,44 @@ article {
   background: white;
   margin: 12px 0;
 }
+.fileButton {
+  justify-self: start;
+  color: var(--tw-color-accent);
+  border-color: #cce5df;
+  background: #f4fbf9;
+  font-weight: 600;
+}
+.datasetBar select {
+  max-width: min(32vw, 320px);
+}
+@media (max-width: 700px) {
+  .datasetBar > .row:last-child {
+    flex: 1 0 100%;
+  }
+  .datasetBar > .row:last-child button {
+    flex: 1;
+  }
+}
+.caseImport {
+  display: grid;
+  gap: 12px;
+  margin: 18px 0;
+}
+.caseImport .code {
+  min-height: 96px;
+  padding: 12px;
+  background: var(--tw-color-panel);
+}
+.importPreview {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  max-height: 240px;
+  overflow: auto;
+  border-top: 1px solid var(--tw-color-line);
+}
 details {
   border-bottom: 1px solid var(--tw-color-line);
   padding: 9px 0;
